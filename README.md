@@ -44,7 +44,8 @@ Python 3.8+ standard library only — no pip install needed. Monochrome liquid-g
 
 - `app.py` — stdlib HTTP server (`/`, `/static/*`, `/api/data`, `/api/override`, `/api/export.csv`)
 - `static/` — SPA (vanilla JS, inline SVG charts) + `logo.png` (your exact monkey image, header + favicon)
-- `data/*.json` — exported 2026-11-23 from the Drive sheet; updated 2026-11-24 from the conversation log in INTERNSHIPSTER
+- `data/*.json` — exported 2026-11-23 from the Drive sheet; updated 2026-11-24 from the conversation log in INTERNSHIPSTER.
+  `data/march_sweep.json` — deep-research sweep (2026-11-28) across LinkedIn/Indeed/Glassdoor/JobStreet/internSG/internship.sg/Glints/Wellfound/Careers@Gov/company career pages; merged into the Pipeline on every load (sheet rows win on `Company|Role` duplicates), rows tagged `Source: Deep sweep …`.
   (added *SCAPE Programmes Intern + MAS Polytechnic Mar-2027 as explicit-March; SGC/AHK as confirm-March lead;
   people list curated to the French network: FCCS/FrenchTech SG tier-1 + French-speaking SG recruiters) `AI HQ → Projects → INTERNSHIPSTER → "March 2027 Internships - Singapore"`
   plus `Au MINE IN/SH - lenny` (contacts/outreach). Local edits persist in gitignored `data/overrides.json`.

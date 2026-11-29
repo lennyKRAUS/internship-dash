@@ -202,6 +202,19 @@ def poller():
 
 # ---------- disk fallback ----------
 
+def load_sweep():
+    """Deep-research rows (data/march_sweep.json). Optional file; missing file -> []."""
+    try:
+        rows = load("march_sweep.json")
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        r.setdefault("List", "Confirm March")
+        out.append(r)
+    return out
+
+
 def build_pipeline():
     explicit = load("pipeline_explicit.json")
     leads = load("pipeline_leads.json")
@@ -209,7 +222,7 @@ def build_pipeline():
         r["List"] = "Explicit March"
     for r in leads:
         r["List"] = "Confirm March"
-    return explicit + leads
+    return explicit + leads + load_sweep()
 
 
 def build_people():
@@ -287,6 +300,11 @@ def build_payload():
                                if os.path.exists(os.path.join(DATA_DIR, "live_cache.json")) else 0)))
                     if (fresh or os.path.exists(os.path.join(DATA_DIR, "live_cache.json"))) else None,
     }
+    # merge deep-sweep rows (dedupe by Company|Role so sheet rows win)
+    have = {pipeline_key(r) for r in payload["pipeline"]}
+    for s in load_sweep():
+        if pipeline_key(s) not in have:
+            payload["pipeline"].append(dict(s))
     return payload
 
 
