@@ -202,19 +202,6 @@ def poller():
 
 # ---------- disk fallback ----------
 
-def load_sweep():
-    """Deep-research rows (data/march_sweep.json). Optional file; missing file -> []."""
-    try:
-        rows = load("march_sweep.json")
-    except Exception:
-        return []
-    out = []
-    for r in rows:
-        r.setdefault("List", "Confirm March")
-        out.append(r)
-    return out
-
-
 def build_pipeline():
     explicit = load("pipeline_explicit.json")
     leads = load("pipeline_leads.json")
@@ -222,7 +209,7 @@ def build_pipeline():
         r["List"] = "Explicit March"
     for r in leads:
         r["List"] = "Confirm March"
-    return explicit + leads + load_sweep()
+    return explicit + leads
 
 
 def build_people():
@@ -294,17 +281,13 @@ def build_payload():
         "readme": base.get("readme", {}),
         "holds": base.get("holds", []),
         "tasks": base.get("tasks", []),
+        "lists": load_lists(),
         "live": live,
         "syncedAt": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(LIVE["ts"] if fresh else
                               (json.load(open(os.path.join(DATA_DIR, "live_cache.json"))).get("ts", 0)
                                if os.path.exists(os.path.join(DATA_DIR, "live_cache.json")) else 0)))
                     if (fresh or os.path.exists(os.path.join(DATA_DIR, "live_cache.json"))) else None,
     }
-    # merge deep-sweep rows (dedupe by Company|Role so sheet rows win)
-    have = {pipeline_key(r) for r in payload["pipeline"]}
-    for s in load_sweep():
-        if pipeline_key(s) not in have:
-            payload["pipeline"].append(dict(s))
     return payload
 
 
@@ -320,6 +303,82 @@ def pick_backdrop():
 
 
 BACKDROP = pick_backdrop()
+
+
+# ---------- custom outreach lists (imported from Google Sheets) ----------
+
+LISTS_DIR = os.path.join(DATA_DIR, "lists")
+SHEETS_WEBHOOK_URL = os.environ.get("SHEETS_WEBHOOK_URL", "")  # optional Apps Script webhook for write-back to the sheet
+
+
+def ensure_lists_dir():
+    os.makedirs(LISTS_DIR, exist_ok=True)
+
+
+def sheet_id_from_url(url):
+    m = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", url or "")
+    return m.group(1) if m else None
+
+
+def import_sheet_list(url, sheet_name=""):
+    sid = sheet_id_from_url(url)
+    if not sid:
+        raise ValueError("no spreadsheet id found in that link")
+    csv_url = "https://docs.google.com/spreadsheets/d/%s/gviz/tq?tqx=out:csv" % sid
+    if sheet_name:
+        csv_url += "&sheet=" + urllib.parse.quote(sheet_name)
+    req = urllib.request.Request(csv_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        text = r.read().decode("utf-8", "replace")
+    people = []
+    for r in csv_rows(text):
+        if not (r.get("Name") or "").strip():
+            continue
+        people.append({
+            "Name": r.get("Name", ""),
+            "Company": r.get("Company", ""),
+            "Role": r.get("Role", ""),
+            "LinkedIn": normalize_linkedin(r.get("LinkedIn link", r.get("LinkedIn", ""))),
+            "Status": "Sent" if str(r.get("Status", "")).strip().lower() in ("true", "1", "yes", "sent") else "",
+            "Angle": r.get("Angle", ""),  # sheet-only: stored, never rendered on the site
+        })
+    ensure_lists_dir()
+    payload = {"id": sid, "source": url, "sheet": sheet_name,
+               "importedAt": time.strftime("%Y-%m-%d %H:%M:%S"), "people": people}
+    save_list(payload)
+    return payload
+
+
+def list_path(lst_id):
+    return os.path.join(LISTS_DIR, re.sub(r"[^a-zA-Z0-9-_]", "-", lst_id) + ".json")
+
+
+def save_list(lst):
+    ensure_lists_dir()
+    with open(list_path(lst["id"]), "w", encoding="utf-8") as f:
+        json.dump(lst, f, ensure_ascii=False, indent=1)
+
+
+def load_lists():
+    ensure_lists_dir()
+    out = []
+    for f in sorted(glob.glob(os.path.join(LISTS_DIR, "*.json"))):
+        try:
+            out.append(json.load(open(f, encoding="utf-8")))
+        except Exception:
+            pass
+    return out
+
+
+def forward_to_sheet(payload):
+    if not SHEETS_WEBHOOK_URL:
+        return
+    try:
+        req = urllib.request.Request(SHEETS_WEBHOOK_URL, data=json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=10)
+    except Exception as e:
+        print("sheet webhook forward failed: %s" % e)
 
 
 # ---------- CSV export ----------
@@ -365,6 +424,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(build_payload(), ensure_ascii=False))
         if path == "/api/backdrop":
             return self._send(200, json.dumps({"url": BACKDROP}))
+        if path == "/api/lists":
+            return self._send(200, json.dumps(load_lists(), ensure_ascii=False))
         if path == "/api/export.csv":
             rows = build_payload()["pipeline"]
             fields = ["List", "Company", "Role", "Family", "Start (March 2027)", "Start stated",
@@ -391,6 +452,51 @@ class Handler(BaseHTTPRequestHandler):
                 ov[ov_key(kind, key, field)] = value
                 save_overrides(ov)
                 return self._send(200, json.dumps(build_payload(), ensure_ascii=False))
+            except Exception as e:
+                return self._send(400, json.dumps({"error": str(e)}))
+        if path == "/api/lists/import":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length) or b"{}")
+                lst = import_sheet_list(body.get("url", ""), body.get("sheet", ""))
+                return self._send(200, json.dumps({"ok": True, "list": lst}, ensure_ascii=False))
+            except Exception as e:
+                return self._send(400, json.dumps({"error": str(e)}))
+        if path == "/api/lists/status":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length) or b"{}")
+                lst_id, key, sent = str(body.get("list", "")), str(body.get("key", "")), bool(body.get("sent"))
+                found = False
+                for lst in load_lists():
+                    if lst.get("id") == lst_id:
+                        for p in lst.get("people", []):
+                            if (p.get("LinkedIn") or p.get("Name") or "") == key:
+                                p["Status"] = "Sent" if sent else ""
+                                found = True
+                        save_list(lst)
+                if not found:
+                    return self._send(404, json.dumps({"error": "list or person not found"}))
+                forward_to_sheet({"type": "list_status", "list": lst_id, "key": key, "sent": sent})
+                return self._send(200, json.dumps(build_payload(), ensure_ascii=False))
+            except Exception as e:
+                return self._send(400, json.dumps({"error": str(e)}))
+        if path == "/api/backdrop/upload":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                data = self.rfile.read(length)
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                name = re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(urllib.parse.unquote(q.get("name", ["backdrop.png"])[0])))
+                if not name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    return self._send(400, json.dumps({"error": "unsupported image type"}))
+                if not data or len(data) > 15 * 1024 * 1024:
+                    return self._send(413, json.dumps({"error": "empty or too large (max 15 MB)"}))
+                os.makedirs(os.path.join(STATIC_DIR, "backdrops"), exist_ok=True)
+                with open(os.path.join(STATIC_DIR, "backdrops", name), "wb") as f:
+                    f.write(data)
+                global BACKDROP
+                BACKDROP = "/static/backdrops/" + name
+                return self._send(200, json.dumps({"ok": True, "url": BACKDROP}))
             except Exception as e:
                 return self._send(400, json.dumps({"error": str(e)}))
         return self._send(404, json.dumps({"error": "not found"}))

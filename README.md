@@ -44,9 +44,30 @@ Python 3.8+ standard library only — no pip install needed. Monochrome liquid-g
 
 - `app.py` — stdlib HTTP server (`/`, `/static/*`, `/api/data`, `/api/override`, `/api/export.csv`)
 - `static/` — SPA (vanilla JS, inline SVG charts) + `logo.png` (your exact monkey image, header + favicon)
-- `data/*.json` — exported 2026-11-23 from the Drive sheet; updated 2026-11-24 from the conversation log in INTERNSHIPSTER.
-  `data/march_sweep.json` — deep-research sweep (2026-11-28) across LinkedIn/Indeed/Glassdoor/JobStreet/internSG/internship.sg/Glints/Wellfound/Careers@Gov/company career pages; merged into the Pipeline on every load (sheet rows win on `Company|Role` duplicates), rows tagged `Source: Deep sweep …`.
+- `data/*.json` — exported 2026-11-23 from the Drive sheet; updated 2026-11-24 from the conversation log in INTERNSHIPSTER
   (added *SCAPE Programmes Intern + MAS Polytechnic Mar-2027 as explicit-March; SGC/AHK as confirm-March lead;
   people list curated to the French network: FCCS/FrenchTech SG tier-1 + French-speaking SG recruiters) `AI HQ → Projects → INTERNSHIPSTER → "March 2027 Internships - Singapore"`
   plus `Au MINE IN/SH - lenny` (contacts/outreach). Local edits persist in gitignored `data/overrides.json`.
 - `src/` + `parse_sheets.py` — re-export pipeline to refresh `data/*.json` from the Drive sheet
+
+## Custom outreach lists ("+ New list")
+The **Outreach** tab has a green **+ New list** button next to the search bar. Paste a shareable
+Google Sheets link built on the *Outreach List Template* (in Drive → INTERNSHIPSTER; columns:
+Name / Company / Role / LinkedIn link / Status / Angle — share it "anyone with the link can view").
+The server imports it via the public gviz CSV endpoint into `data/lists/` (gitignored) and renders
+each list as its own panel under the main people table. The **Angle** column is stored but never
+rendered on the site — it lives only in the sheet.
+
+Status on imported lists is a slider: red ✗ ↔ green ✓, no text. Toggles POST to `/api/lists/status`,
+persist locally, and — if `SHEETS_WEBHOOK_URL` is set (see `scripts/sheets_webhook.gs`) — write
+TRUE/FALSE back into the source sheet's Status column.
+
+## Backdrop pool (UI upload)
+About tab → **+ Add backdrop** uploads an image (png/jpg/webp, ≤15 MB) into `static/backdrops/`.
+One image is picked at random on each server boot (`GET /api/backdrop`); a freshly uploaded one is
+shown immediately.
+
+## Security
+No API keys or secrets in the repo (scanned, working tree and history). `data/overrides.json`,
+`data/live_cache.json`, `data/lists/`, `.env*` and logs are gitignored. Set `SHEET_ID`/`PORT`/`HOST`
+via environment variables only.

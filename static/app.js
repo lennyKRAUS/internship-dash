@@ -223,9 +223,19 @@ function renderOutreach() {
   const people = DATA.people || [];
   let html = `<div class="panel"><div class="controls">
     <input type="search" id="oq" placeholder="Search name, company, position, relevance…">
+    <button id="new-list" class="new-list-btn" title="Import a Google Sheet as a new outreach list">+ New list</button>
     <span class="muted small">${people.length} people</span>
   </div><div class="table-wrap"><table>
   <thead><tr><th>Name</th><th>Company</th><th>Position</th><th>Why connect</th><th>LinkedIn</th><th>Status</th></tr></thead><tbody id="obody"></tbody></table></div></div>`;
+  html += `<div id="lists"></div>`;
+  html += `<div id="modal-newlist" class="modal hidden"><div class="modal-card">
+    <h3>New list from Google Sheets</h3>
+    <p class="muted small">Paste a shareable link to a sheet built on the <em>Outreach List Template</em> (Name / Company / Role / LinkedIn link / Status / Angle). The sheet must be shared “anyone with the link can view”. The Angle column stays in the sheet — it is never shown here.</p>
+    <input type="url" id="newlist-url" placeholder="https://docs.google.com/spreadsheets/d/…">
+    <input type="text" id="newlist-sheet" placeholder="Tab name (optional)">
+    <div class="modal-actions"><button id="newlist-cancel" class="ghost">Cancel</button><button id="newlist-go" class="primary">Import list</button></div>
+    <div id="newlist-msg" class="small"></div>
+  </div></div>`;
   document.getElementById("tab-outreach").innerHTML = html;
   const renderRows = () => {
     const q = (document.getElementById("oq").value || "").toLowerCase();
@@ -238,6 +248,62 @@ function renderOutreach() {
   };
   document.getElementById("oq").addEventListener("input", renderRows);
   renderRows();
+  wireNewList();
+  renderLists();
+}
+
+function wireNewList() {
+  const modal = document.getElementById("modal-newlist");
+  document.getElementById("new-list").addEventListener("click", () => {
+    modal.classList.remove("hidden");
+    document.getElementById("newlist-url").focus();
+  });
+  document.getElementById("newlist-cancel").addEventListener("click", () => modal.classList.add("hidden"));
+  document.getElementById("newlist-go").addEventListener("click", async () => {
+    const url = document.getElementById("newlist-url").value.trim();
+    const sheet = document.getElementById("newlist-sheet").value.trim();
+    const msg = document.getElementById("newlist-msg");
+    if (!url) { msg.textContent = "Paste a sheet link first."; return; }
+    msg.textContent = "Importing…";
+    try {
+      const r = await fetch("/api/lists/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, sheet }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "import failed");
+      msg.textContent = `Imported ${j.list.people.length} people.`;
+      DATA = await (await fetch("/api/data")).json();
+      renderOutreach(); updateBadges();
+      setTimeout(() => modal.classList.add("hidden"), 700);
+    } catch (e) { msg.textContent = "Error: " + e.message; }
+  });
+}
+
+function renderLists() {
+  const lists = DATA.lists || [];
+  const host = document.getElementById("lists");
+  if (!host) return;
+  if (!lists.length) { host.innerHTML = ""; return; }
+  host.innerHTML = lists.map(lst => {
+    const rows = lst.people.map((p, i) => {
+      const key = p.LinkedIn || p.Name || ("row" + i);
+      const sent = p.Status === "Sent";
+      return `<tr><td><strong>${esc(p.Name)}</strong></td><td>${esc(p.Company)}</td><td>${esc(p.Role)}</td>
+      <td>${p.LinkedIn ? `<a href="${esc(p.LinkedIn)}" target="_blank" rel="noopener">open ↗</a>` : '<span class="muted">—</span>'}</td>
+      <td><button class="st-toggle ${sent ? "on" : "off"}" data-list="${esc(lst.id)}" data-key="${esc(key)}" title="${sent ? "messaged" : "not messaged"}">${sent ? "✓" : "✗"}</button></td></tr>`;
+    }).join("") || '<tr><td colspan="5" class="muted">empty list</td></tr>';
+    return `<div class="panel"><div class="list-head"><h3>List · ${esc(lst.id.slice(0, 12))}…</h3>
+      <span class="muted small">${lst.people.length} people · imported ${esc(lst.importedAt)} · <a href="${esc(lst.source)}" target="_blank" rel="noopener">source sheet ↗</a></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Name</th><th>Company</th><th>Role</th><th>LinkedIn</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  }).join("");
+  host.querySelectorAll(".st-toggle").forEach(b => b.addEventListener("click", async () => {
+    const willSend = !b.classList.contains("on");
+    try {
+      const r = await fetch("/api/lists/status", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ list: b.dataset.list, key: b.dataset.key, sent: willSend }) });
+      if (!r.ok) throw new Error((await r.json()).error || "failed");
+      DATA = await (await fetch("/api/data")).json();
+      renderOutreach(); updateBadges();
+    } catch (e) { alert("Could not save status: " + e.message); }
+  }));
 }
 
 function renderAbout() {
@@ -252,7 +318,28 @@ function renderAbout() {
     <li>Data: <code>data/*.json</code> exported from the Drive sheet; your status edits save to gitignored <code>data/overrides.json</code>.</li>
     <li>Refresh: re-read the sheet in Drive and re-run <code>parse_sheets.py</code>.</li>
   </ul></div>`;
+  html += `<div class="panel"><h2>Backdrop pool</h2><p class="muted small">Images in <code>static/backdrops/</code> rotate randomly on each server boot/refresh. Add one here:</p>
+    <input type="file" id="backdrop-file" accept="image/png,image/jpeg,image/webp" class="hidden">
+    <button id="backdrop-add" class="new-list-btn">+ Add backdrop</button>
+    <span id="backdrop-msg" class="small muted"></span></div>`;
   document.getElementById("tab-about").innerHTML = html;
+  const bf = document.getElementById("backdrop-file");
+  document.getElementById("backdrop-add").addEventListener("click", () => bf.click());
+  bf.addEventListener("change", async () => {
+    const f = bf.files[0];
+    if (!f) return;
+    const msg = document.getElementById("backdrop-msg");
+    msg.textContent = "uploading…";
+    try {
+      const r = await fetch("/api/backdrop/upload?name=" + encodeURIComponent(f.name), {
+        method: "POST", headers: { "Content-Type": f.type || "application/octet-stream" }, body: f });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "upload failed");
+      document.body.style.backgroundImage = `url('${j.url}?t=${Date.now()}')`;
+      msg.textContent = "added — showing now, and it joins the random rotation on future boots.";
+    } catch (e) { msg.textContent = "error: " + e.message; }
+    bf.value = "";
+  });
 }
 
 function updateBadges() {
