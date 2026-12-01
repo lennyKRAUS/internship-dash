@@ -212,6 +212,30 @@ def build_pipeline():
     return explicit + leads
 
 
+def sent_keys():
+    keys = set()
+    for row in load("outreach_sent.json") + load("outreach_log.json"):
+        if not any(str(v).upper() == "SENT" for v in row.values()):
+            continue
+        li = normalize_linkedin(row.get("WHERE") or "").rstrip("/").lower()
+        if li:
+            keys.add("li:" + li)
+        nm = (row.get("PEOPLES") or "").strip().lower()
+        if nm:
+            keys.add("name:" + nm)
+    return keys
+
+
+def apply_sent(rows):
+    sent = sent_keys()
+    for r in rows:
+        li = (r.get("LinkedIn") or "").rstrip("/").lower()
+        nm = (r.get("Name") or "").strip().lower()
+        if ("li:" + li) in sent or ("name:" + nm) in sent:
+            r["Status"] = "Sent"
+    return rows
+
+
 def build_people():
     sent_by_li = {}
     for row in load("outreach_sent.json") + load("outreach_log.json"):
@@ -276,8 +300,8 @@ def build_payload():
     payload = {
         "pipeline": apply_keyed([dict(r) for r in base["pipeline"]], "pipeline", pipeline_key, "Dashboard status",
                                  lambda v: v),
-        "people": apply_keyed([dict(p) for p in base["people"]], "people", people_key, "Status",
-                               lambda v: "Sent" if v == "Sent" else ""),
+        "people": apply_sent(apply_keyed([dict(p) for p in base["people"]], "people", people_key, "Status",
+                                          lambda v: "Sent" if v == "Sent" else "")),
         "readme": base.get("readme", {}),
         "holds": base.get("holds", []),
         "tasks": base.get("tasks", []),
