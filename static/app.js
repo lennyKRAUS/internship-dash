@@ -273,7 +273,11 @@ function wireNewList() {
       DATA = await (await fetch("/api/data")).json();
       renderOutreach(); updateBadges();
       setTimeout(() => modal.classList.add("hidden"), 700);
-    } catch (e) { msg.textContent = "Error: " + e.message; }
+    } catch (e) {
+      let m = e.message;
+      if (/not found/i.test(m)) m += " — the server is running old code; restart it (kill the python3 app.py process, run it again)";
+      msg.textContent = "Error: " + m;
+    }
   });
 }
 
@@ -337,7 +341,11 @@ function renderAbout() {
       if (!r.ok) throw new Error(j.error || "upload failed");
       document.body.style.backgroundImage = `url('${j.url}?t=${Date.now()}')`;
       msg.textContent = "added — showing now, and it joins the random rotation on future boots.";
-    } catch (e) { msg.textContent = "error: " + e.message; }
+    } catch (e) {
+      let m = e.message;
+      if (/not found/i.test(m)) m += " — server is running old code; restart python3 app.py";
+      msg.textContent = "error: " + m;
+    }
     bf.value = "";
   });
 }
